@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1" />
+  <title>Cover Guess</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div id="app">
+    <header class="top">
+      <div class="brand"><span class="logo"><i></i><i></i><i></i><i></i></span><h1 id="appName">Cover Guess</h1></div>
+      <nav class="tabs" role="tablist">
+        <button class="tab active" data-mode="daily" role="tab">Daily</button>
+        <button class="tab" data-mode="practice" role="tab">Practice</button>
+      </nav>
+      <div class="meta" id="meta"></div>
+    </header>
+
+    <main class="layout">
+      <section class="game">
+        <div class="cover-wrap">
+          <canvas id="cover" width="300" height="400" aria-label="Pixelated game cover"></canvas>
+          <div class="cover-loading" id="coverLoading">Loading cover…</div>
+        </div>
+        <div class="pips" id="pips"></div>
+
+        <div class="play" id="play">
+          <div class="input-row">
+            <div class="ac">
+              <input id="guess" type="text" autocomplete="off" spellcheck="false" placeholder="Type a game…" />
+              <ul id="suggest" class="suggest" hidden></ul>
+            </div>
+            <button id="guessBtn" class="btn primary">Guess</button>
+            <button id="skipBtn" class="btn ghost" title="Skip – reveals more of the cover">Skip</button>
+          </div>
+        </div>
+
+        <div class="result" id="result" hidden>
+          <div class="result-title" id="resultTitle"></div>
+          <div class="answer" id="answer"></div>
+          <div class="result-actions">
+            <button id="shareBtn" class="btn primary">Copy result</button>
+            <button id="againBtn" class="btn ghost" hidden>New cover</button>
+          </div>
+          <textarea id="shareText" class="share-text" readonly hidden></textarea>
+          <div class="next" id="next"></div>
+        </div>
+
+        <ol class="history" id="history"></ol>
+      </section>
+
+      <aside class="side" id="side">
+        <div class="card">
+          <h2>Today in this server</h2>
+          <ol class="board" id="board"><li class="empty">Nobody has played yet.</li></ol>
+          <div class="legend"><span><i style="background:#6aaa64"></i>Correct</span><span><i style="background:#c9b458"></i>Same series</span><span><i style="background:#787c7e"></i>Wrong</span><span><i style="background:#d3d6da"></i>Skipped</span></div>
+        </div>
+        <div class="card" id="statsCard">
+          <h2>Your stats</h2>
+          <div class="stats" id="stats"></div>
+          <div class="dist" id="dist"></div>
+        </div>
+      </aside>
+    </main>
+    <div class="toast" id="msg" hidden></div>
+    <div class="boot" id="boot"><div class="spinner"></div><p id="bootMsg">Connecting…</p></div>
+  </div>
+  <script src="config.js"></script>
+  <script type="module" src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,21 @@
+{
+  "name": "cover-guess",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Daily guess-the-game-from-its-cover Discord Activity",
+  "scripts": {
+    "build": "esbuild client/sdk-entry.js --bundle --format=esm --minify --outfile=public/vendor/discord-sdk.js",
+    "start": "node server/server.js",
+    "check-steam": "node tools/check-steam.mjs"
+  },
+  "dependencies": {
+    "@discord/embedded-app-sdk": "^2.1.0"
+  },
+  "devDependencies": {
+    "esbuild": "^0.24.0"
+  },
+  "engines": {
+    "node": ">=20.12"
+  }
+}

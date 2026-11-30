@@ -1,0 +1,24 @@
+# Cloudflare Worker for Cover Guess (the game's backend).
+name = "cover-guess"
+main = "src/index.js"
+compatibility_date = "2025-10-01"
+# Keep variables/secrets you add in the Cloudflare dashboard when redeploying.
+keep_vars = true
+
+[[durable_objects.bindings]]
+name = "GAME"
+class_name = "Game"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Game"]
+
+[vars]
+APP_NAME = "Cover Guess"
+TIMEZONE = "Europe/London"
+POST_RESULTS = "true"
+# Lets the game page work in a normal browser (outside Discord) as a guest – handy for checking it works.
+ALLOW_GUEST = "true"
+
+# Secrets – add these in the Cloudflare dashboard (Worker → Settings → Variables and Secrets), NOT here:
+#   DISCORD_CLIENT_ID, DISCORD_CLIENT_SECRET, DISCORD_BOT_TOKEN, DISCORD_PUBLIC_KEY

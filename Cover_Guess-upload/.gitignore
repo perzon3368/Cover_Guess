@@ -1,0 +1,9 @@
+node_modules/
+.env
+data/state.json
+data/igdb-cache.json
+public/vendor/
+worker/node_modules/
+worker/.wrangler/
+demo/
+*.zip

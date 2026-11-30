@@ -1,0 +1,4 @@
+[
+  { "name": "My Favourite Game", "year": 2020, "series": "my-series", "cover": "covers/my-favourite-game.jpg", "aliases": ["MFG"] },
+  { "name": "Another Game", "year": 2015, "cover": "https://example.com/another-game-cover.jpg" }
+]
