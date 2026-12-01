@@ -256,20 +256,31 @@ export class Game extends DurableObject {
 
   buildMessage(date, guildId) {
     const E = { c: '🟩', y: '🟨', x: '⬛', s: '⬜' };
+    const COLOR = { won: 0x6aaa64, lost: 0x787c7e, playing: 0xc9b458 };
     const players = this.leaderboard(date, guildId);
     const won = players.filter(p => p.won), done = players.filter(p => p.done);
-    const lines = players.slice(0, 25).map(p => {
-      const who = /^\d+$/.test(p.id) ? `<@${p.id}>` : `**${p.name}**`;
-      const sq = [...p.pattern].map(c => E[c] || '⬜').join('');
-      const score = p.won ? `${p.guesses}/6` : p.done ? 'X/6' : 'playing…';
+    // Discord's default avatar when someone has no profile picture
+    const avatarOf = p => p.avatar || `https://cdn.discordapp.com/embed/avatars/${/^\d+$/.test(p.id) ? Number((BigInt(p.id) >> 22n) % 6n) : 0}.png`;
+    const card = p => {
       const medal = p.won ? (['🥇', '🥈', '🥉'][won.indexOf(p)] || '✅') : p.done ? '❌' : '🎮';
-      return `${medal} ${sq} ${who} · ${score}`;
-    });
-    if (players.length > 25) lines.push(`…and ${players.length - 25} more`);
+      const sq = [...p.pattern].map(c => E[c] || '⬜').join('') || '▫️';
+      const score = p.won ? `${p.guesses}/6` : p.done ? 'X/6' : 'playing…';
+      return {
+        author: { name: `${medal}  ${p.name}`.slice(0, 256), icon_url: avatarOf(p) },
+        description: `${sq}  **${score}**`,
+        color: p.won ? COLOR.won : p.done ? COLOR.lost : COLOR.playing,
+      };
+    };
+    // A message can hold 10 cards: show the top 9 as cards, sum up the rest in the 10th.
+    const embeds = players.slice(0, players.length > 10 ? 9 : 10).map(card);
+    if (players.length > 10) {
+      const rest = players.slice(9).map(p => `${p.won ? `${p.guesses}/6` : p.done ? 'X/6' : '…'} ${p.name}`);
+      embeds.push({ description: `**+${rest.length} more:** ${rest.join(' · ')}`.slice(0, 4000), color: COLOR.lost });
+    }
     const msg = {
       content: `## 🖼️ ${this.cfg.appName} #${this.puzzleNo(date)}\n` +
-        `${players.length} player${players.length === 1 ? '' : 's'} · ${won.length} solved · ${done.length - won.length} out of guesses\n\n` +
-        `${lines.join('\n')}\n\n-# Guess the game from its pixelated cover. New cover every day.`,
+        `-# ${players.length} player${players.length === 1 ? '' : 's'} · ${won.length} solved · ${done.length - won.length} out of guesses · new cover every day`,
+      embeds,
       allowed_mentions: { parse: [] },
     };
     if (this.cfg.publicKey) {
