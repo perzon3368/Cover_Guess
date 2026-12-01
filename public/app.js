@@ -6,7 +6,8 @@ const CFG_API = (window.CG_CONFIG && window.CG_CONFIG.apiUrl || '').replace(/\/+
 const API = IN_DISCORD ? '/.proxy/api' : CFG_API ? CFG_API + '/api' : '/api';
 
 // Pixel columns across the cover for each attempt (index = guesses used). Final reveal is full resolution.
-const LEVELS = [6, 9, 14, 21, 32, 48];
+// The last try keeps the 5th try's detail so the cover never gives itself away.
+const LEVELS = [6, 9, 14, 21, 32, 32];
 const MODE_LABEL = { daily: 'Daily', practice: 'Unlimited', streak: 'Streak battle' };
 
 const S = {
@@ -31,7 +32,7 @@ async function api(path, opts = {}) {
 const getJSON = async p => (await api(p)).json();
 const postJSON = async (p, body) => (await api(p, { method: 'POST', body: JSON.stringify(body || {}) })).json();
 const q = (extra = '', mode = S.mode) =>
-  `?mode=${mode}${S.guildId ? `&guild=${S.guildId}` : ''}${S.channelId ? `&channel=${S.channelId}` : ''}${S.room ? `&room=${encodeURIComponent(S.room)}` : ''}${extra}`;
+  `?mode=${mode}${S.guildId ? `&guild=${S.guildId}` : ''}${S.channelId ? `&channel=${S.channelId}` : ''}${extra}`;
 const avatarURL = id => `${API}/avatar?u=${encodeURIComponent(id)}`;
 
 // ---------- auth ----------
@@ -49,7 +50,6 @@ async function login(cfg) {
     S.auth = 'Bearer ' + access_token;
     S.guildId = sdk.guildId || null;
     S.channelId = sdk.channelId || null;
-    S.room = sdk.instanceId || (S.channelId ? 'c' + S.channelId : null); // everyone in this activity session shares a Streak room
     S.sdk = sdk;
     return;
   }
@@ -60,7 +60,6 @@ async function login(cfg) {
   S.auth = 'Guest ' + id;
   S.guildId = params.get('guild') || null;
   S.channelId = params.get('channel') || null;
-  S.room = params.get('room') || 'browser';
 }
 
 // ---------- cover ----------
@@ -140,7 +139,7 @@ function render(reveal = false, step = false) {
   const st = S.state;
   $('meta').textContent =
     st.mode === 'daily' ? `#${st.puzzleNo} · ${st.date}` :
-    st.mode === 'streak' ? `Round ${st.round} · 🔥 ${st.streak} in a row${st.best ? ` · best ${st.best}` : ''}` :
+    st.mode === 'streak' ? `Today's streak · 🔥 ${st.streak} in a row${st.best ? ` · best ${st.best}` : ''}` :
     'Unlimited – a new cover every time';
 
   $('pips').innerHTML = Array.from({ length: st.maxGuesses }, (_, i) => {
@@ -161,10 +160,8 @@ function render(reveal = false, step = false) {
     const ans = `It was <b>${esc(st.answer.name)}</b>${st.answer.year ? ` (${st.answer.year})` : ''}`;
     if (st.mode === 'streak') {
       $('resultTitle').textContent = `Run over – ${st.streak} in a row`;
-      $('answer').innerHTML = ans;
-      $('againBtn').hidden = false;
-      $('againBtn').disabled = !st.canNewRound;
-      $('againBtn').textContent = st.canNewRound ? 'New round' : `Waiting for ${st.stillPlaying} player${st.stillPlaying === 1 ? '' : 's'}…`;
+      $('answer').innerHTML = `${ans}<br><span class="sub">One run per day – a new list unlocks at midnight.</span>`;
+      $('againBtn').hidden = true;
     } else {
       $('resultTitle').textContent = st.won ? `Got it in ${st.guesses.length}/${st.maxGuesses}!` : 'Out of guesses';
       $('answer').innerHTML = ans;
@@ -176,7 +173,7 @@ function render(reveal = false, step = false) {
     $('shareText').hidden = true;
   }
   $('statsCard').hidden = st.mode !== 'daily';
-  $('boardTitle').textContent = st.mode === 'streak' ? `Streak battle · round ${st.round}` : 'Today in this server';
+  $('boardTitle').textContent = st.mode === 'streak' ? "Today's streak battle" : 'Today in this server';
   $('legend').hidden = st.mode === 'streak';
   if (st.stats) renderStats(st.stats);
   tick();
@@ -197,13 +194,14 @@ function renderStats(s) {
 function tick() {
   clearInterval(S.tickTimer);
   const st = S.state;
-  if (!st || st.mode !== 'daily' || !st.done) { $('next').textContent = ''; return; }
+  if (!st || st.mode === 'practice' || !st.done) { $('next').textContent = ''; return; }
+  const what = st.mode === 'streak' ? 'Next streak list' : 'Next cover';
   const end = Date.now() + st.resetInMs;
   const upd = () => {
     const ms = Math.max(0, end - Date.now());
-    if (ms === 0) { clearInterval(S.tickTimer); $('next').textContent = 'A new cover is ready!'; return; }
+    if (ms === 0) { clearInterval(S.tickTimer); $('next').textContent = st.mode === 'streak' ? 'A new streak list is ready!' : 'A new cover is ready!'; return; }
     const h = Math.floor(ms / 3.6e6), m = Math.floor(ms / 6e4) % 60, s = Math.floor(ms / 1e3) % 60;
-    $('next').textContent = `Next cover in ${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+    $('next').textContent = `${what} in ${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
   };
   upd(); S.tickTimer = setInterval(upd, 1000);
 }
@@ -229,26 +227,19 @@ async function loadBoard() {
   } catch (e) { console.warn('leaderboard', e); }
 }
 
-// Streak battle scoreboard (live)
+// Streak battle scoreboard (today, this server)
 async function loadRoom() {
   if (S.mode !== 'streak' || !S.state) return;
   try {
-    const r = await getJSON('/room' + q());
-    S.room_ = r;
-    if (r.round && S.state.round && r.round !== S.state.round) { await refreshState(); flash(`Round ${r.round} started!`); return; }
+    const r = await getJSON('/streakboard' + q());
     const el = $('board');
     el.innerHTML = r.players.length ? r.players.map((p, i) => `
       <li class="${S.me && p.id === S.me.id ? 'me' : ''}${p.out ? ' out' : ''}">
         <span class="rank">${i + 1}</span><span class="av">${avatarHTML(p)}</span>
         <span class="who">${esc(p.name)}</span>
         <span class="status">${p.out ? 'out' : 'playing'}</span>
-        <span class="streak">${p.streak}</span></li>`).join('') : '<li class="empty">Nobody here yet.</li>';
-    if (S.state.done && (S.state.canNewRound !== r.canNewRound || S.state.stillPlaying !== r.players.filter(p => !p.out).length)) {
-      S.state.canNewRound = r.canNewRound;
-      S.state.stillPlaying = r.players.filter(p => !p.out).length;
-      render();
-    }
-  } catch (e) { console.warn('room', e); }
+        <span class="streak">${p.streak}</span></li>`).join('') : '<li class="empty">Nobody has started today\'s list yet.</li>';
+  } catch (e) { console.warn('streak board', e); }
 }
 
 // ---------- Wordle-style results picture (drawn here, posted by the bot) ----------
@@ -290,8 +281,8 @@ async function drawResultsPicture(data) {
     else { c.fillStyle = '#5865f2'; c.fillRect(cx - R, cy - R, R * 2, R * 2); c.fillStyle = '#fff'; c.font = `600 24px ${PIC.font}`; c.fillText((p.name || '?')[0].toUpperCase(), cx, cy + 8); }
     c.restore();
     if (data.kind === 'streak') {
-      c.fillStyle = winner ? PIC.green : PIC.text; c.font = `700 40px ${PIC.font}`; c.fillText(String(p.streak), cx, y + 126);
-      c.fillStyle = PIC.dim; c.font = `500 11px ${PIC.font}`; c.fillText('in a row', cx, y + 146);
+      c.fillStyle = winner ? PIC.green : p.out ? PIC.text : PIC.dim; c.font = `700 40px ${PIC.font}`; c.fillText(String(p.streak), cx, y + 126);
+      c.fillStyle = PIC.dim; c.font = `500 11px ${PIC.font}`; c.fillText(p.out ? 'in a row' : 'still going…', cx, y + 146);
       return;
     }
     // Wordle-style grid: one row per try
@@ -401,7 +392,7 @@ async function submitGuess(skip = false) {
       render(next.done, !next.done);
     }
     if (next.postImage) postResultsPicture('daily');
-    if (next.postRoundImage) postResultsPicture('streak');
+    if (next.postStreakImage) postResultsPicture('streak');
     loadBoard();
   } catch (e) {
     if (e.status === 409 && e.body?.state) {
@@ -435,7 +426,7 @@ async function switchMode(mode) {
   if (!S.state.pid) await loadCover(); // older servers without puzzle ids
   loadBoard();
   clearInterval(S.roomTimer);
-  if (mode === 'streak') S.roomTimer = setInterval(loadRoom, 3000);
+  if (mode === 'streak') S.roomTimer = setInterval(loadRoom, 5000);
 }
 
 // ---------- boot ----------
@@ -476,7 +467,7 @@ $('shareBtn').addEventListener('click', copyShare);
 $('againBtn').addEventListener('click', async () => {
   if ($('againBtn').disabled) return;
   try {
-    S.state = await postJSON((S.mode === 'streak' ? '/streak/new' : '/practice/new') + q());
+    S.state = await postJSON('/practice/new' + q());
     render();
     if (!S.state.pid) await loadCover();
     loadBoard();

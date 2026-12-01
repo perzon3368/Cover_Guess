@@ -1,6 +1,6 @@
 // Cover Guess – Cloudflare Worker backend.
 // Everything runs inside one Durable Object ("Game"), which keeps all saved state (answers, progress,
-// Unlimited decks, Streak rooms, stats, results-message ids) in its built-in storage.
+// Unlimited decks, daily Streak lists, stats, results-message ids) in its built-in storage.
 // The game page itself is hosted on GitHub Pages. The Wordle-style results picture is drawn by the
 // player's game window (proper fonts, no CPU limits) and uploaded here, then posted by the bot.
 import { DurableObject } from 'cloudflare:workers';
@@ -9,7 +9,7 @@ import STEAM from '../../data/steam-games.json';
 const MAX = 6;
 const DAY_MS = 86400000;
 const KEEP_DAYS = 14;
-const ROUND_IDLE_MS = 20 * 60 * 1000; // a Streak round can be restarted after 20 min even if someone is still "playing"
+const INDIE_WEIGHT = 3; // the daily cover picks indie/niche games 3x as often as big releases
 
 // ---------- games ----------
 const normalize = s => String(s).toLowerCase().normalize('NFKD').replace(/[̀-ͯ]/g, '')
@@ -22,8 +22,8 @@ const steamCovers = id => [
   `https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/${id}/header.jpg`,
   `https://cdn.cloudflare.steamstatic.com/steam/apps/${id}/header.jpg`,
 ];
-const POOL = STEAM.map(([appid, name, year, series]) => ({
-  key: `steam:${appid}`, appid, name, year, series: series || null, cover: steamCovers(appid),
+const POOL = STEAM.map(([appid, name, year, series, indie]) => ({
+  key: `steam:${appid}`, appid, name, year, series: series || null, indie: !!indie, cover: steamCovers(appid),
 }));
 const BY_KEY = new Map(POOL.map(g => [g.key, g]));
 const BY_NAME = new Map(POOL.map(g => [normalize(g.name), g]));
@@ -87,7 +87,8 @@ export class Game extends DurableObject {
       this.state = (await ctx.storage.get('state')) || {};
       const s = this.state;
       s.answers ||= {}; s.daily ||= {}; s.stats ||= {}; s.posts ||= {}; s.revealed ||= {};
-      s.practice ||= {}; s.rooms ||= {}; s.users ||= {};
+      s.practice ||= {}; s.streaks ||= {}; s.streakPosts ||= {}; s.users ||= {};
+      delete s.rooms; // old resettable streak rooms
     });
   }
 
@@ -162,7 +163,10 @@ export class Game extends DurableObject {
       let c = POOL.filter(g => !used.has(g.key) && !this.badCovers.has(g.key));
       if (!c.length) c = POOL.filter(g => !this.badCovers.has(g.key));
       if (!c.length) return null;
-      const pick = c[(await sha32(this.cfg.salt + date + ':' + attempt)) % c.length];
+      // weighted pick: indie games count INDIE_WEIGHT times, so the daily is usually something more niche
+      const total = c.reduce((n, g) => n + (g.indie ? INDIE_WEIGHT : 1), 0);
+      let roll = (await sha32(this.cfg.salt + date + ':' + attempt)) % total, pick = c[c.length - 1];
+      for (const g of c) { roll -= g.indie ? INDIE_WEIGHT : 1; if (roll < 0) { pick = g; break; } }
       if (!(await this.hasCover(pick))) continue;
       this.state.answers[date] = { key: pick.key, name: pick.name, year: pick.year, series: pick.series, cover: pick.cover };
       await this.save();
@@ -177,54 +181,47 @@ export class Game extends DurableObject {
     let p = ps[userId];
     if (!p) p = ps[userId] = { seed: randomSeed(), pos: 0, guesses: [], done: false, won: false };
     const daily = this.state.answers[this.today()]?.key;
+    if (p.key && BY_KEY.has(p.key)) return { game: BY_KEY.get(p.key), rec: p, pid: `p-${p.seed}-${p.pos}` };
     for (let tries = 0; tries < POOL.length + 1; tries++) {
-      if (p.pos >= POOL.length) Object.assign(p, { seed: randomSeed(), pos: 0 });
+      if (p.pos >= POOL.length) Object.assign(p, { seed: randomSeed(), pos: 0, seen: [] });
       const g = POOL[deck(p.seed)[p.pos]];
-      if (g.key !== daily && !this.badCovers.has(g.key) && (p.guesses.length || await this.hasCover(g))) return { game: g, rec: p, pid: `p-${p.seed}-${p.pos}` };
+      p.seen ||= [];
+      if (g.key !== daily && !this.badCovers.has(g.key) && !p.seen.includes(g.key) && await this.hasCover(g)) {
+        p.key = g.key; p.seen.push(g.key);
+        return { game: g, rec: p, pid: `p-${p.seed}-${p.pos}` };
+      }
       p.pos++; p.guesses = []; p.done = p.won = false;
     }
     throw httpError(502, 'Could not load any cover images');
   }
   nextPractice(userId) {
     const p = this.state.practice[userId];
-    if (p) { p.pos++; p.guesses = []; p.done = p.won = false; }
+    if (p) { p.pos++; p.key = null; p.guesses = []; p.done = p.won = false; }
   }
 
-  // ----- Streak battle rooms (one per Discord activity session) -----
-  room(roomId, guildId, channelId) {
-    const rooms = this.state.rooms;
-    let r = rooms[roomId];
-    if (!r) r = rooms[roomId] = { round: 1, seed: randomSeed(), started: Date.now(), players: {}, postedRound: 0 };
-    if (guildId) r.guild = guildId;
-    if (channelId) r.channel = channelId;
-    // tidy up rooms nobody has used for 3 days
-    for (const [id, x] of Object.entries(rooms)) if (Date.now() - (x.touched || x.started) > 3 * DAY_MS) delete rooms[id];
-    r.touched = Date.now();
-    return r;
-  }
-  async streakFor(user, roomId, guildId, channelId) {
-    const r = this.room(roomId, guildId, channelId);
-    let p = r.players[user.id];
-    if (!p) p = r.players[user.id] = { idx: 0, guesses: [], streak: 0, out: false, joined: Date.now() };
+  // ----- Streak battle: one premade list per day, the same for everyone. One run each – fail and you're out until tomorrow. -----
+  async streakSeed(date) { return sha32(this.cfg.salt + ':streak:' + date); }
+  async streakFor(user, date, guildId) {
+    const day = (this.state.streaks[date] ||= {});
+    let p = day[user.id];
+    if (!p) p = day[user.id] = { idx: 0, guesses: [], streak: 0, out: false, guilds: [], started: Date.now() };
     p.name = user.name; p.avatar = user.avatar;
-    const order = deck(r.seed);
-    for (let tries = 0; tries < 20; tries++) {
+    if (guildId && !p.guilds.includes(guildId)) p.guilds.push(guildId);
+    if (p.key && BY_KEY.has(p.key)) return { game: BY_KEY.get(p.key), rec: p, date, pid: `s-${date}-${p.idx}` };
+    const order = deck(await this.streakSeed(date));
+    const daily = this.state.answers[date]?.key; // never spoil today's daily cover
+    for (let tries = 0; tries < 25; tries++) {
       const g = POOL[order[p.idx % order.length]];
-      if (p.out || p.guesses.length || (!this.badCovers.has(g.key) && await this.hasCover(g))) return { game: g, rec: p, room: r, pid: `s-${r.round}-${p.idx}` };
+      if (g.key !== daily && !this.badCovers.has(g.key) && await this.hasCover(g)) { p.key = g.key; return { game: g, rec: p, date, pid: `s-${date}-${p.idx}` }; }
       p.idx++;
     }
     throw httpError(502, 'Could not load any cover images');
   }
-  roomView(r, userId) {
-    const players = Object.entries(r.players)
-      .map(([id, p]) => ({ id, name: p.name, avatar: p.avatar, streak: p.streak, out: p.out, tries: p.guesses.length, ended: p.ended || null }))
-      .sort((a, b) => (b.streak - a.streak) || (a.out - b.out) || ((a.ended || 9e15) - (b.ended || 9e15)));
-    const allOut = players.length > 0 && players.every(p => p.out);
-    const me = r.players[userId];
-    return {
-      round: r.round, started: r.started, players, allOut,
-      canNewRound: !!me && me.out && (allOut || Date.now() - r.started > ROUND_IDLE_MS),
-    };
+  streakBoard(date, guildId) {
+    return Object.entries(this.state.streaks[date] || {})
+      .filter(([, p]) => (p.guesses.length || p.streak || p.out) && (!guildId || p.guilds.includes(guildId)))
+      .map(([id, p]) => ({ id, name: p.name, avatar: p.avatar, streak: p.streak, out: p.out, ended: p.ended || null }))
+      .sort((a, b) => (b.streak - a.streak) || (b.out - a.out) || ((a.ended || 9e15) - (b.ended || 9e15)));
   }
 
   // ----- puzzle dispatcher -----
@@ -232,8 +229,9 @@ export class Game extends DurableObject {
     if (this.rememberUser(user)) this.save();
     if (mode === 'practice') return { mode, ...(await this.practiceFor(user.id)) };
     if (mode === 'streak') {
-      if (!q.room) throw httpError(400, 'missing room');
-      return { mode, ...(await this.streakFor(user, q.room, q.guild, q.channel)) };
+      const date = this.today();
+      await this.dailyGame(date);
+      return { mode, ...(await this.streakFor(user, date, q.guild)) };
     }
     const date = this.today();
     const game = await this.dailyGame(date);
@@ -268,7 +266,7 @@ export class Game extends DurableObject {
       s.dist[rec.guesses.length - 1]++;
     } else s.streak = 0;
     const keep = dayNum(date) - KEEP_DAYS;
-    for (const key of ['daily', 'posts', 'revealed']) for (const d of Object.keys(this.state[key])) if (dayNum(d) < keep) delete this.state[key][d];
+    for (const key of ['daily', 'posts', 'revealed', 'streaks', 'streakPosts']) for (const d of Object.keys(this.state[key])) if (dayNum(d) < keep) delete this.state[key][d];
   }
 
   leaderboard(date, guildId) {
@@ -295,8 +293,7 @@ export class Game extends DurableObject {
       out.date = pz.date; out.puzzleNo = this.puzzleNo(pz.date); out.resetInMs = this.msUntilReset(); out.stats = this.stats(user.id);
     }
     if (mode === 'streak') {
-      const v = this.roomView(pz.room, user.id);
-      Object.assign(out, { round: v.round, streak: rec.streak, best: this.stats(user.id).bestRun, canNewRound: v.canNewRound, stillPlaying: v.players.filter(p => !p.out).length });
+      Object.assign(out, { date: pz.date, streak: rec.streak, best: this.stats(user.id).bestRun, resetInMs: this.msUntilReset() });
     }
     return out;
   }
@@ -420,20 +417,21 @@ export class Game extends DurableObject {
       });
       return { posted: true };
     }
-    // streak round results
-    const r = q.room && this.state.rooms[q.room];
-    if (!r || !r.channel || !r.players[user.id]) throw httpError(403, 'not in this room');
-    const v = this.roomView(r, user.id);
-    if (!v.allOut || r.postedRound >= r.round) return { posted: false, reason: 'round not finished or already posted' };
-    r.postedRound = r.round;
-    await this.save();
-    await this.queue(r.channel, async () => {
-      const winner = v.players[0];
+    // Streak battle: one message per channel per day, updated whenever someone's run ends
+    const date = this.today();
+    const rec = this.state.streaks[date]?.[user.id];
+    if (!q.channel || !rec?.out) throw httpError(403, 'finish your run first');
+    await this.queue(q.channel, async () => {
+      const board = this.streakBoard(date, q.guild);
+      const top = board[0];
+      const slot = ((this.state.streakPosts[date] ||= {})[q.channel] ||= {});
+      slot.guild = q.guild;
       const body = {
-        content: `**Streak battle – round ${r.round}** 🏆 **${winner.name}** wins with **${winner.streak}** in a row!`,
-        attachments: [{ id: 0, filename: file.name }], components: this.playButton('Play again'), allowed_mentions: { parse: [] },
+        content: `**${user.name.replace(/[*_~`|]/g, '')}** finished with **${rec.streak}** in a row` +
+          (top ? `\n-# 🏆 Leading today: **${top.name.replace(/[*_~`|]/g, '')}** with ${top.streak} · one run each, new list every day` : ''),
+        attachments: [{ id: 0, filename: file.name }], components: this.playButton('Play now!'), allowed_mentions: { parse: [] },
       };
-      await this.upsertMessage({}, r.channel, body, file);
+      if (await this.upsertMessage(slot, q.channel, body, file)) await this.save();
     });
     return { posted: true };
   }
@@ -472,6 +470,8 @@ export class Game extends DurableObject {
     });
     const cover = await this.loadCover(game);
     const bytes = cover ? new Uint8Array(await cover.arrayBuffer()) : null;
+    const champ = this.streakBoard(date, guildId)[0];
+    if (champ && champ.streak > 0) lines.push(`\n🔥 Streak battle champion: **${champ.name}** with **${champ.streak}** in a row`);
     const embed = {
       color: 0x538d4e,
       title: `${game.name}${game.year ? ` (${game.year})` : ''}`,
@@ -545,6 +545,26 @@ export class Game extends DurableObject {
       return json(200, { access_token: j.access_token });
     }
 
+    // Checks the game list against Steam (name + cover), 40 games per page: /check-games?page=1
+    if (p === '/check-games' && M === 'GET') {
+      const page = Math.max(1, parseInt(url.searchParams.get('page') || '1', 10) || 1), per = 40;
+      const slice = POOL.slice((page - 1) * per, page * per);
+      const pages = Math.ceil(POOL.length / per);
+      const rows = await Promise.all(slice.map(async g => {
+        let steamName = '?';
+        try { const r = await fetch(`https://store.steampowered.com/api/appdetails?appids=${g.appid}&filters=basic`); steamName = (await r.json())?.[g.appid]?.data?.name ?? '(not found on Steam)'; }
+        catch { steamName = '(Steam did not answer)'; }
+        const a = normalize(g.name), b = normalize(steamName);
+        const ok = a === b || b.includes(a) || a.includes(b);
+        return `${ok ? '✔' : '✘'} ${g.appid}  ${g.name}${ok ? '' : `   ← Steam says: ${steamName}`}`;
+      }));
+      const bad = rows.filter(r => r.startsWith('✘'));
+      const text = `Cover Guess – game list check, page ${page} of ${pages}\n` +
+        `${bad.length ? `${bad.length} problem(s) on this page:\n${bad.join('\n')}\n` : 'No problems on this page.\n'}\n` +
+        `All games on this page:\n${rows.join('\n')}\n\n` + (page < pages ? `Next page: ?page=${page + 1}` : 'That was the last page.');
+      return new Response(text, { headers: { 'Content-Type': 'text/plain; charset=utf-8', ...CORS } });
+    }
+
     // Avatar pictures for the results image (served from here so the game window can draw them).
     if (p === '/avatar' && M === 'GET') {
       const id = (url.searchParams.get('u') || '').replace(/[^\w-]/g, '');
@@ -562,7 +582,6 @@ export class Game extends DurableObject {
     const digits = k => (url.searchParams.get(k) || '').replace(/\D/g, '').slice(0, 25) || null;
     const q = {
       guild: digits('guild'), channel: digits('channel'),
-      room: (url.searchParams.get('room') || '').replace(/[^\w-]/g, '').slice(0, 80) || null,
       pid: url.searchParams.get('pid') || null, kind: url.searchParams.get('kind'),
     };
 
@@ -607,7 +626,7 @@ export class Game extends DurableObject {
         if (entry.correct) {
           rec.streak++; s.bestRun = Math.max(s.bestRun || 0, rec.streak);
           extra.solved = { name: game.name, year: game.year, tries: rec.guesses.length };
-          rec.idx++; rec.guesses = [];
+          rec.idx++; rec.key = null; rec.guesses = [];
           await this.save();
           const next = await this.puzzleFor('streak', user, q); // loads (and checks) the next cover
           await this.save();
@@ -615,8 +634,8 @@ export class Game extends DurableObject {
         }
         if (rec.guesses.length >= MAX) {
           rec.out = true; rec.ended = Date.now();
-          const v = this.roomView(pz.room, user.id);
-          if (v.allOut && pz.room.channel && pz.room.postedRound < pz.room.round) extra.postRoundImage = true; // last one out draws the results
+          if (q.channel && this.botOn) extra.postStreakImage = true; // the game window draws the results picture
+          this.ctx.waitUntil(this.ensureRevealAlarm());
         }
         await this.save();
         return json(200, this.publicState(pz, user, extra));
@@ -648,21 +667,9 @@ export class Game extends DurableObject {
       return json(200, this.publicState(pz, user));
     }
 
-    if (p === '/streak/new' && M === 'POST') {
-      if (!q.room) return fail(400, 'missing room');
-      const r = this.room(q.room, q.guild, q.channel);
-      const v = this.roomView(r, user.id);
-      if (r.players[user.id] && !v.canNewRound) return fail(409, 'Wait for everyone to finish');
-      Object.assign(r, { round: r.round + 1, seed: randomSeed(), started: Date.now() });
-      for (const pl of Object.values(r.players)) Object.assign(pl, { idx: 0, guesses: [], streak: 0, out: false, ended: null });
-      const pz = await this.puzzleFor('streak', user, q);
-      await this.save();
-      return json(200, this.publicState(pz, user));
-    }
-
-    if (p === '/room' && M === 'GET') {
-      if (!q.room || !this.state.rooms[q.room]) return json(200, { round: 0, players: [], allOut: false, canNewRound: false });
-      return json(200, this.roomView(this.state.rooms[q.room], user.id));
+    if (p === '/streakboard' && M === 'GET') {
+      const date = this.today();
+      return json(200, { date, players: this.streakBoard(date, q.guild) });
     }
 
     if (p === '/leaderboard' && M === 'GET') {
@@ -673,10 +680,8 @@ export class Game extends DurableObject {
     // Data for the results picture (names/answers stay hidden: only colours)
     if (p === '/results' && M === 'GET') {
       if (q.kind === 'streak') {
-        const r = q.room && this.state.rooms[q.room];
-        if (!r) return fail(404, 'no room');
-        const v = this.roomView(r, user.id);
-        return json(200, { kind: 'streak', title: `Streak battle · Round ${r.round}`, players: v.players.map(({ id, name, streak, out }) => ({ id, name, streak, out })) });
+        const date = this.today();
+        return json(200, { kind: 'streak', title: `Streak Battle No. ${this.puzzleNo(date)}`, players: this.streakBoard(date, q.guild).map(({ id, name, streak, out }) => ({ id, name, streak, out })) });
       }
       const date = this.today();
       return json(200, {
