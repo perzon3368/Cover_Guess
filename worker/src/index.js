@@ -66,6 +66,52 @@ async function sha32(text) {
   return new DataView(buf).getUint32(0);
 }
 
+// ---------- admin page ----------
+const ADMIN_PAGE = appName => `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>${appName} – admin</title><style>
+:root{--g:#6aaa64;--y:#c9b458;--x:#787c7e;--l:#d3d6da;--t:#1a1a1b;--r:#e05a5a}
+*{box-sizing:border-box}body{margin:0;font:15px/1.5 "Helvetica Neue",Arial,sans-serif;color:var(--t);background:#fff}
+main{max-width:760px;margin:0 auto;padding:20px 16px 40px}h1{font-size:24px;margin:0 0 4px}h2{font-size:13px;text-transform:uppercase;letter-spacing:.08em;margin:26px 0 10px}
+.muted{color:var(--x)}.card{border:1px solid var(--l);border-radius:4px;padding:14px 16px;margin-top:12px}
+input{font:inherit;padding:10px 12px;border:2px solid var(--l);border-radius:4px;width:100%;max-width:320px}
+button{font:inherit;font-weight:800;font-size:13px;text-transform:uppercase;letter-spacing:.04em;border:0;border-radius:4px;padding:0 16px;min-height:44px;cursor:pointer;background:var(--l);color:var(--t)}
+button.go{background:var(--g);color:#fff}button.warn{background:var(--t);color:#fff}button.small{min-height:32px;padding:0 10px;font-size:11px}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}table{width:100%;border-collapse:collapse}td{padding:7px 4px;border-top:1px solid var(--l)}td:last-child{text-align:right}
+.tag{display:inline-block;padding:1px 7px;border-radius:3px;font-size:12px;font-weight:700;color:#fff}.won{background:var(--g)}.lost{background:var(--x)}.play{background:var(--y)}
+#msg{position:fixed;top:14px;left:50%;transform:translateX(-50%);background:var(--t);color:#fff;font-weight:700;padding:10px 16px;border-radius:4px;display:none}
+.answer{filter:blur(6px);cursor:pointer}.answer.show{filter:none}
+</style></head><body><main>
+<h1>${appName} – admin</h1><p class="muted">Only for you. Resets apply to today's puzzles for everyone, in every server.</p>
+<div id="login" class="card"><label for="pw"><b>Admin password</b></label><div class="row" style="margin-top:8px"><input id="pw" type="password" autocomplete="current-password"><button class="go" id="enter">Open</button></div><p id="err" class="muted"></p></div>
+<div id="panel" hidden>
+<div class="card"><div class="row" style="justify-content:space-between"><div><b id="day"></b><div class="muted" id="sub"></div></div><button class="small" id="refresh">Refresh</button></div>
+<p style="margin:10px 0 0">Today's daily cover: <span class="answer" id="ans" title="Click to show"></span></p></div>
+<h2>Reset for everyone</h2>
+<div class="card"><div class="row" style="justify-content:space-between"><div><b>New daily cover</b><div class="muted">Picks a different cover and clears today's daily for everyone. Their stats are corrected so nothing counts twice.</div></div><button class="warn" data-act="new-daily">New cover</button></div></div>
+<div class="card"><div class="row" style="justify-content:space-between"><div><b>New streak list</b><div class="muted">Makes a new streak list and gives everyone a fresh run today.</div></div><button class="warn" data-act="new-streak">New list</button></div></div>
+<h2>Today's daily players</h2><div class="card"><table id="daily"></table></div>
+<h2>Today's streak players</h2><div class="card"><table id="streak"></table></div>
+</div></main><div id="msg"></div>
+<script>
+const $=id=>document.getElementById(id);let key='';try{key=sessionStorage.getItem('cg-admin')||''}catch{}
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+function toast(t){const m=$('msg');m.textContent=t;m.style.display='block';clearTimeout(toast.t);toast.t=setTimeout(()=>m.style.display='none',2600)}
+async function call(path,body){const r=await fetch(path,{method:body?'POST':'GET',headers:{'x-admin-key':key,'Content-Type':'application/json'},body:body?JSON.stringify(body):undefined});const j=await r.json().catch(()=>({}));if(!r.ok)throw new Error(j.error||('HTTP '+r.status));return j}
+function show(s){$('login').hidden=true;$('panel').hidden=false;$('day').textContent='Cover Guess #'+s.puzzleNo+' · '+s.date;
+$('sub').textContent=s.games+' games · daily reset '+s.dailyResets+'× · streak reset '+s.streakResets+'× today';$('ans').textContent=s.answer||'(not picked yet)';$('ans').classList.remove('show');
+$('daily').innerHTML=s.daily.length?s.daily.map(p=>'<tr><td>'+esc(p.name)+'</td><td><span class="tag '+(p.won?'won':p.done?'lost':'play')+'">'+(p.won?p.tries+'/6':p.done?'X/6':'playing')+'</span></td><td><button class="small" data-act="reset-daily-player" data-user="'+esc(p.id)+'">Let them retry</button></td></tr>').join(''):'<tr><td class="muted">Nobody yet.</td></tr>';
+$('streak').innerHTML=s.streak.length?s.streak.map(p=>'<tr><td>'+esc(p.name)+'</td><td><span class="tag '+(p.out?'lost':'play')+'">'+p.streak+' in a row'+(p.out?' · out':'')+'</span></td><td><button class="small" data-act="reset-streak-player" data-user="'+esc(p.id)+'">Fresh run</button></td></tr>').join(''):'<tr><td class="muted">Nobody yet.</td></tr>'}
+async function load(){try{show(await call('admin/status'))}catch(e){$('panel').hidden=true;$('login').hidden=false;$('err').textContent=e.message}}
+$('enter').onclick=()=>{key=$('pw').value;try{sessionStorage.setItem('cg-admin',key)}catch{}load()};$('pw').onkeydown=e=>{if(e.key==='Enter')$('enter').click()};
+$('refresh').onclick=load;$('ans').onclick=()=>$('ans').classList.toggle('show');
+document.addEventListener('click',async e=>{const b=e.target.closest('button[data-act]');if(!b)return;
+const big=b.dataset.act.startsWith('new-');if(big&&!confirmBox(b))return;b.disabled=true;
+try{const j=await call('admin/action',{action:b.dataset.act,user:b.dataset.user});toast(j.message);show(j.status)}catch(err){toast(err.message)}finally{b.disabled=false}});
+function confirmBox(b){if(b.dataset.armed){delete b.dataset.armed;b.textContent=b.dataset.label;return true}
+b.dataset.label=b.textContent;b.dataset.armed='1';b.textContent='Click again to confirm';setTimeout(()=>{if(b.dataset.armed){delete b.dataset.armed;b.textContent=b.dataset.label}},4000);return false}
+if(key)load();
+</script></body></html>`;
+
 // ---------- Worker entry ----------
 export default {
   async fetch(request, env) {
@@ -87,7 +133,7 @@ export class Game extends DurableObject {
       this.state = (await ctx.storage.get('state')) || {};
       const s = this.state;
       s.answers ||= {}; s.daily ||= {}; s.stats ||= {}; s.posts ||= {}; s.revealed ||= {};
-      s.practice ||= {}; s.streaks ||= {}; s.streakPosts ||= {}; s.users ||= {};
+      s.practice ||= {}; s.streaks ||= {}; s.streakPosts ||= {}; s.users ||= {}; s.dailyGen ||= {}; s.streakGen ||= {}; s.retired ||= [];
       delete s.rooms; // old resettable streak rooms
     });
   }
@@ -158,14 +204,15 @@ export class Game extends DurableObject {
   async dailyGame(date) {
     const saved = this.state.answers[date];
     if (saved) return BY_KEY.get(saved.key) || saved;
-    const used = new Set(Object.values(this.state.answers).map(a => a.key));
+    const used = new Set([...Object.values(this.state.answers).map(a => a.key), ...(this.state.retired || [])]);
+    const gen = this.state.dailyGen?.[date] || 0;
     for (let attempt = 0; attempt < 15; attempt++) {
       let c = POOL.filter(g => !used.has(g.key) && !this.badCovers.has(g.key));
       if (!c.length) c = POOL.filter(g => !this.badCovers.has(g.key));
       if (!c.length) return null;
       // weighted pick: indie games count INDIE_WEIGHT times, so the daily is usually something more niche
       const total = c.reduce((n, g) => n + (g.indie ? INDIE_WEIGHT : 1), 0);
-      let roll = (await sha32(this.cfg.salt + date + ':' + attempt)) % total, pick = c[c.length - 1];
+      let roll = (await sha32(this.cfg.salt + date + (gen ? `:g${gen}` : '') + ':' + attempt)) % total, pick = c[c.length - 1];
       for (const g of c) { roll -= g.indie ? INDIE_WEIGHT : 1; if (roll < 0) { pick = g; break; } }
       if (!(await this.hasCover(pick))) continue;
       this.state.answers[date] = { key: pick.key, name: pick.name, year: pick.year, series: pick.series, cover: pick.cover };
@@ -200,19 +247,19 @@ export class Game extends DurableObject {
   }
 
   // ----- Streak battle: one premade list per day, the same for everyone. One run each – fail and you're out until tomorrow. -----
-  async streakSeed(date) { return sha32(this.cfg.salt + ':streak:' + date); }
+  async streakSeed(date) { const gen = this.state.streakGen?.[date] || 0; return sha32(this.cfg.salt + ':streak:' + date + (gen ? `:g${gen}` : '')); }
   async streakFor(user, date, guildId) {
     const day = (this.state.streaks[date] ||= {});
     let p = day[user.id];
     if (!p) p = day[user.id] = { idx: 0, guesses: [], streak: 0, out: false, guilds: [], started: Date.now() };
     p.name = user.name; p.avatar = user.avatar;
     if (guildId && !p.guilds.includes(guildId)) p.guilds.push(guildId);
-    if (p.key && BY_KEY.has(p.key)) return { game: BY_KEY.get(p.key), rec: p, date, pid: `s-${date}-${p.idx}` };
+    if (p.key && BY_KEY.has(p.key)) return { game: BY_KEY.get(p.key), rec: p, date, pid: `s-${date}-${this.state.streakGen?.[date] || 0}-${p.idx}` };
     const order = deck(await this.streakSeed(date));
     const daily = this.state.answers[date]?.key; // never spoil today's daily cover
     for (let tries = 0; tries < 25; tries++) {
       const g = POOL[order[p.idx % order.length]];
-      if (g.key !== daily && !this.badCovers.has(g.key) && await this.hasCover(g)) { p.key = g.key; return { game: g, rec: p, date, pid: `s-${date}-${p.idx}` }; }
+      if (g.key !== daily && !this.badCovers.has(g.key) && await this.hasCover(g)) { p.key = g.key; return { game: g, rec: p, date, pid: `s-${date}-${this.state.streakGen?.[date] || 0}-${p.idx}` }; }
       p.idx++;
     }
     throw httpError(502, 'Could not load any cover images');
@@ -240,7 +287,7 @@ export class Game extends DurableObject {
     const rec = (day[user.id] ||= { guesses: [], done: false, won: false, guilds: [] });
     rec.name = user.name; rec.avatar = user.avatar;
     if (q.guild && !rec.guilds.includes(q.guild)) rec.guilds.push(q.guild);
-    return { mode, game, rec, date, pid: `d-${date}` };
+    return { mode, game, rec, date, pid: `d-${date}-${this.state.dailyGen?.[date] || 0}` };
   }
 
   stats(userId) {
@@ -486,6 +533,81 @@ export class Game extends DurableObject {
     await this.upsertMessage({}, channelId, body, bytes ? { bytes, type: 'image/jpeg', name: 'answer.jpg' } : null);
   }
 
+  // ----- admin (only for whoever knows ADMIN_PASSWORD) -----
+  isAdmin(request) {
+    const want = this.env.ADMIN_PASSWORD || '';
+    const got = request.headers.get('x-admin-key') || '';
+    if (!want || got.length !== want.length) return false;
+    let diff = 0; for (let i = 0; i < want.length; i++) diff |= want.charCodeAt(i) ^ got.charCodeAt(i);
+    return diff === 0;
+  }
+  // take back a finished daily from someone's stats, so playing again doesn't count twice
+  undoDailyStats(userId, rec, date) {
+    const s = this.state.stats[userId];
+    if (!s || !rec.done) return;
+    s.played = Math.max(0, s.played - 1);
+    if (rec.won) {
+      s.wins = Math.max(0, s.wins - 1);
+      const i = rec.guesses.length - 1; if (s.dist[i]) s.dist[i]--;
+      if (s.lastWin === date) { s.streak = Math.max(0, s.streak - 1); s.lastWin = s.streak > 0 ? prevDay(date) : null; }
+    }
+  }
+  async markOldMessages(posts, note) {
+    for (const [channelId, slot] of Object.entries(posts || {})) {
+      const id = typeof slot === 'string' ? slot : slot.id;
+      if (id && this.botOn) await this.discord('PATCH', `/channels/${channelId}/messages/${id}`, { content: note, components: [] }).catch(() => {});
+    }
+  }
+  adminStatus() {
+    const date = this.today();
+    const ans = this.state.answers[date];
+    const daily = Object.entries(this.state.daily[date] || {}).filter(([, r]) => r.guesses.length)
+      .map(([id, r]) => ({ id, name: r.name, tries: r.guesses.length, done: r.done, won: r.won }));
+    const streak = Object.entries(this.state.streaks[date] || {}).filter(([, p]) => p.guesses.length || p.streak || p.out)
+      .map(([id, p]) => ({ id, name: p.name, streak: p.streak, out: p.out }));
+    return { date, puzzleNo: this.puzzleNo(date), answer: ans ? `${ans.name}${ans.year ? ` (${ans.year})` : ''}` : null,
+      dailyResets: this.state.dailyGen[date] || 0, streakResets: this.state.streakGen[date] || 0, daily, streak, games: POOL.length };
+  }
+  async adminAction(body) {
+    const date = this.today();
+    const who = String(body.user || '');
+    if (body.action === 'new-daily') {
+      for (const [id, rec] of Object.entries(this.state.daily[date] || {})) this.undoDailyStats(id, rec, date);
+      if (this.state.answers[date]) this.state.retired.push(this.state.answers[date].key);
+      delete this.state.answers[date]; delete this.state.daily[date];
+      this.state.dailyGen[date] = (this.state.dailyGen[date] || 0) + 1;
+      const old = this.state.posts[date]; delete this.state.posts[date];
+      await this.save();
+      await this.dailyGame(date);
+      await this.markOldMessages(old, '♻️ **Today\'s cover was reset** – a new one is ready. Open the game to play it!');
+      return 'Everyone now has a new daily cover.';
+    }
+    if (body.action === 'new-streak') {
+      delete this.state.streaks[date];
+      this.state.streakGen[date] = (this.state.streakGen[date] || 0) + 1;
+      const old = this.state.streakPosts[date]; delete this.state.streakPosts[date];
+      await this.save();
+      await this.markOldMessages(old, '♻️ **Today\'s streak battle was reset** – new list, everyone gets a fresh run!');
+      return 'Everyone now has a new streak list and a fresh run.';
+    }
+    if (body.action === 'reset-daily-player') {
+      const rec = this.state.daily[date]?.[who];
+      if (!rec) return 'That player has no daily game today.';
+      this.undoDailyStats(who, rec, date);
+      delete this.state.daily[date][who];
+      await this.save();
+      return `${rec.name} can play today's cover again.`;
+    }
+    if (body.action === 'reset-streak-player') {
+      const rec = this.state.streaks[date]?.[who];
+      if (!rec) return 'That player has no streak run today.';
+      delete this.state.streaks[date][who];
+      await this.save();
+      return `${rec.name} gets a fresh streak run.`;
+    }
+    throw httpError(400, 'unknown action');
+  }
+
   // ----- interactions (Play button) -----
   async verifySignature(request, raw) {
     const key = this.cfg.publicKey;
@@ -527,6 +649,20 @@ export class Game extends DurableObject {
 
     if (p === '/interactions' && M === 'POST') return this.interactions(request);
     if (p === '/' && M === 'GET') return new Response(`${this.cfg.appName} backend is running ✔`, { headers: CORS });
+
+    if (p === '/admin' && M === 'GET') return new Response(ADMIN_PAGE(this.cfg.appName), { headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' } });
+    if (p === '/admin/status' && M === 'GET') {
+      if (!this.env.ADMIN_PASSWORD) return fail(503, 'Set ADMIN_PASSWORD in Cloudflare first');
+      if (!this.isAdmin(request)) return fail(401, 'Wrong password');
+      await this.dailyGame(this.today());
+      return json(200, this.adminStatus());
+    }
+    if (p === '/admin/action' && M === 'POST') {
+      if (!this.env.ADMIN_PASSWORD) return fail(503, 'Set ADMIN_PASSWORD in Cloudflare first');
+      if (!this.isAdmin(request)) return fail(401, 'Wrong password');
+      const message = await this.adminAction(await request.json().catch(() => ({})));
+      return json(200, { message, status: this.adminStatus() });
+    }
 
     if (p === '/config' && M === 'GET') {
       return json(200, { appName: this.cfg.appName, clientId: this.cfg.clientId, allowGuest: this.cfg.allowGuest, maxGuesses: MAX, features: ['unlimited', 'streak', 'pid', 'results-image'] });
