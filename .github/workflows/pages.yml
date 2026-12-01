@@ -24,6 +24,8 @@ jobs:
           node-version: 22
       - run: npm install --no-audit --no-fund
       - run: npm run build
+      # Stamp file versions so browsers and Discord always load the newest game files after an update
+      - run: sed -i -E "s/(src|href)=\"(app\.js|style\.css|config\.js)\"/\1=\"\2?v=${GITHUB_SHA::8}\"/g" public/index.html
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
