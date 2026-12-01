@@ -12,7 +12,8 @@
       <div class="brand"><span class="logo"><i></i><i></i><i></i><i></i></span><h1 id="appName">Cover Guess</h1></div>
       <nav class="tabs" role="tablist">
         <button class="tab active" data-mode="daily" role="tab">Daily</button>
-        <button class="tab" data-mode="practice" role="tab">Practice</button>
+        <button class="tab" data-mode="practice" role="tab">Unlimited</button>
+        <button class="tab" data-mode="streak" role="tab" hidden title="Everyone in this activity gets the same games – who can go longest?">Streak battle</button>
       </nav>
       <div class="meta" id="meta"></div>
     </header>
@@ -52,9 +53,9 @@
 
       <aside class="side" id="side">
         <div class="card">
-          <h2>Today in this server</h2>
+          <h2 id="boardTitle">Today in this server</h2>
           <ol class="board" id="board"><li class="empty">Nobody has played yet.</li></ol>
-          <div class="legend"><span><i style="background:#6aaa64"></i>Correct</span><span><i style="background:#c9b458"></i>Same series</span><span><i style="background:#787c7e"></i>Wrong</span><span><i style="background:#d3d6da"></i>Skipped</span></div>
+          <div class="legend" id="legend"><span><i style="background:#6aaa64"></i>Correct</span><span><i style="background:#c9b458"></i>Same series</span><span><i style="background:#787c7e"></i>Wrong</span><span><i style="background:#fff;outline:1px solid #d3d6da"></i>Skipped</span></div>
         </div>
         <div class="card" id="statsCard">
           <h2>Your stats</h2>

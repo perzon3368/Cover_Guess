@@ -57,7 +57,7 @@ button, input, textarea { font: inherit; color: inherit; }
 .pip { width: 34px; height: 34px; border: 2px solid var(--line); display: grid; place-items: center; font-weight: 800; font-size: 15px; color: var(--muted); }
 .pip.x { background: var(--grey); border-color: var(--grey); color: #fff; }
 .pip.y { background: var(--yellow); border-color: var(--yellow); color: #fff; }
-.pip.s { background: var(--key); border-color: var(--key); color: var(--text); }
+.pip.s { background: #fff; border-color: var(--line-strong); }
 .pip.c { background: var(--green); border-color: var(--green); color: #fff; }
 .pip.now { border-color: var(--line-strong); color: var(--text); }
 
@@ -116,7 +116,7 @@ button, input, textarea { font: inherit; color: inherit; }
 .sq i { width: 10px; height: 10px; border: 1px solid var(--line); }
 .sq i.x { background: var(--grey); border-color: var(--grey); }
 .sq i.y { background: var(--yellow); border-color: var(--yellow); }
-.sq i.s { background: var(--key); border-color: var(--key); }
+.sq i.s { background: #fff; border-color: var(--line-strong); }
 .sq i.c { background: var(--green); border-color: var(--green); }
 .board .score { width: 32px; text-align: right; color: var(--muted); font-size: 12px; font-weight: 700; font-variant-numeric: tabular-nums; flex: none; }
 
@@ -141,3 +141,11 @@ button, input, textarea { font: inherit; color: inherit; }
 .spinner { width: 28px; height: 28px; border-radius: 50%; border: 3px solid var(--line); border-top-color: var(--green); animation: spin 1s linear infinite; }
 .boot.err .spinner { display: none; }
 @keyframes spin { to { transform: rotate(360deg); } }
+
+/* Streak battle scoreboard */
+.board .status { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; color: var(--green); flex: none; }
+.board .out .status { color: var(--muted); }
+.board .out .who, .board .out .av { opacity: .55; }
+.board .streak { min-width: 28px; text-align: right; font-size: 18px; font-weight: 800; font-variant-numeric: tabular-nums; flex: none; }
+.btn:disabled { background: var(--key); color: var(--muted); opacity: 1; }
+.cover-wrap.won { border-color: var(--green); }
